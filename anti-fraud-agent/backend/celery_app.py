@@ -1,55 +1,43 @@
 # Celery异步任务入口配置
 # backend/celery_app.py
-import os
 from celery import Celery
-from celery.schedules import crontab
+from config import settings
 
-# 从环境变量读取 Redis 连接
-# 对应 .env 文件中的配置
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/1")
-
-# 初始化 Celery 应用
-celery_app = Celery(
-    "anti_fraud_tasks",  # 应用名
-    broker=REDIS_URL,  # 消息队列
-    backend=REDIS_URL,  # 结果存储
-    include=["tasks.parse_tasks"]  # 自动发现任务模块
+# 初始化Celery实例
+celery = Celery(
+    "anti_fraud_tasks",
+    broker=settings.CELERY_BROKER_URL,
+    backend=settings.CELERY_RESULT_BACKEND,
+    # 注册业务任务模块
+    include=["tasks.parse_tasks"]
 )
 
-# 高级配置
-celery_app.conf.update(
-    # 序列化配置：使用 JSON 保证跨语言兼容性
+# 完整的生产级配置
+celery.conf.update(
+    # 1. 基础序列化配置：安全+跨语言兼容
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
 
-    # 时区配置
+    # 2. 时区配置：国内上海时区，避免时间错乱
     timezone="Asia/Shanghai",
     enable_utc=True,
 
-    # 任务超时设置（防止僵尸任务）
-    task_time_limit=3600,  # 硬超时：1小时后强制杀死
-    task_soft_time_limit=3000,  # 软超时：50分钟时抛出异常让任务清理
-
-    # 结果过期时间：24小时后自动清理，避免 Redis 内存溢出
+    # 3. 任务超时&结果保留：避免任务卡死、结果过期
+    task_time_limit=3600,
     result_expires=86400,
 
-    # 开启任务事件，供 Flower 监控
+    # 4. 队列路由：任务隔离，大任务不堵小任务
+    task_routes={
+        "tasks.parse_tasks.parse_email_task": {"queue": "parse_queue"},
+        "tasks.parse_tasks.parse_excel_task": {"queue": "parse_queue"},
+        "tasks.parse_tasks.llm_risk_analysis_task": {"queue": "llm_queue"},
+    },
+
+    # 5. 监控事件：支持Flower监控，任务状态可追溯
     worker_send_task_events=True,
     task_send_sent_event=True,
-
-    # 队列路由：将不同任务分发到不同队列
-    task_routes={
-        "tasks.parse_tasks.parse_email": {"queue": "parse_queue"},
-        "tasks.parse_tasks.parse_excel": {"queue": "parse_queue"},
-        "tasks.parse_tasks.llm_analysis": {"queue": "llm_queue"},
-    }
 )
 
-# 可选：定时任务配置（如果需要）
-# celery_app.conf.beat_schedule = {
-#     'daily-risk-report': {
-#         'task': 'tasks.stats_tasks.daily_report',
-#         'schedule': crontab(hour=0, minute=0),
-#     },
-# }
+if __name__ == "__main__":
+    celery.start()
