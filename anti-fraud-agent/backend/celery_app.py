@@ -6,7 +6,7 @@ from celery.schedules import crontab
 
 # 从环境变量读取 Redis 连接
 # 对应 .env 文件中的配置
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/1")
 
 # 初始化 Celery 应用
 celery_app = Celery(
